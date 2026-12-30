@@ -1745,5 +1745,14 @@ static bool dokan_available() {
 
 extern "C" __declspec(dllexport) void vfsbridge_plugin_init() {
     vfsbridge_register(FrontendType::Dokan, create_dokan_frontend, dokan_available);
+    vfsbridge_register_frontend_descriptor(
+        FrontendType::Dokan,
+        FrontendDescriptor{
+            FRONTEND_CAP_WRITABLE_OVERLAY |
+                FRONTEND_CAP_SINGLE_LAYER_WRITABLE |
+                FRONTEND_CAP_REQUIRES_EXISTING_DIR |
+                FRONTEND_CAP_DRIVE_LETTER |
+                FRONTEND_CAP_ZERO_DISK_WRITE,
+            60});
     fprintf(stderr, "[Dokan] plugin registered\n");
 }
