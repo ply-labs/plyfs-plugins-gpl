@@ -4,7 +4,7 @@
 
 [English](README.md) | [中文](README.zh-CN.md)
 
-[Website](https://plyfs.github.io) | [Core CLI](https://github.com/plyfs/plyfs) | [CLI Guide](https://github.com/plyfs/plyfs/blob/main/docs/CLI.md) | [Security](SECURITY.md) | [Contributing](CONTRIBUTING.md) | [Changelog](CHANGELOG.md)
+[Website](https://ply-labs.github.io) | [Core CLI](https://github.com/ply-labs/plyfs) | [CLI Guide](https://github.com/ply-labs/plyfs/blob/main/docs/CLI.md) | [Security](SECURITY.md) | [Contributing](CONTRIBUTING.md) | [Changelog](CHANGELOG.md)
 
 This repository isolates copyleft frontend and backend plugins physically separated from the pure-MIT core repositories (`plyfs`, `plyfs-backends`)—with **no GPL git submodules** inside `plyfs`:
 
@@ -18,12 +18,16 @@ This repository isolates copyleft frontend and backend plugins physically separa
 
 ## Usage With Prebuilt Releases (`v0.4.0`)
 
-- **One-Line Full Desktop Installer (Recommended)**: Run `irm https://plyfs.github.io/install-full.ps1 | iex` (downloads and verifies `plyfs-setup-0.4.0-x64.exe` with WinFsp 2.2 + GPL plugins preselected), or download `plyfs-windows-x64-full-gpl-0.4.0.zip` directly from [**plyfs Releases**](https://github.com/plyfs/plyfs/releases) (includes GPL-enabled `plyfs.exe` & `cowgit.exe`, `plugins.manifest`, bundled static MSVC x64 `dwarfs.dll`, all copyleft plugins, and full license notices).
+- **One-Line Full Desktop Installer (Recommended)**: Run `irm https://ply-labs.github.io/install-full.ps1 | iex` (downloads and verifies `plyfs-setup-0.4.0-x64.exe` with WinFsp 2.2 + GPL plugins preselected), or download `plyfs-windows-x64-full-gpl-0.4.0.zip` directly from [**plyfs-plugins-gpl Releases**](https://github.com/ply-labs/plyfs-plugins-gpl/releases) (includes GPL-enabled `plyfs.exe` & `cowgit.exe`, `plugins.manifest`, bundled static MSVC x64 `dwarfs.dll`, all copyleft plugins, and full license notices).
 - **Or Upgrade An Existing Install**:
-  1. Run `plyfs-setup-0.4.0-x64.exe` and check **Optional: Download GPL/LGPL plugins**, or run `& ([scriptblock]::Create((irm https://plyfs.github.io/install.ps1))) -WithGplPlugins` (upgrades `bin\` + `plugins.manifest` from the SHA-256-verified `full-gpl` bundle; pure-MIT `plyfs.exe` enforces compile-time license policy and refuses copyleft DLLs copied manually into a pure-MIT install).
+  1. Run `plyfs-setup-0.4.0-x64.exe` and check **Optional: Download GPL/LGPL plugins**, or run `& ([scriptblock]::Create((irm https://ply-labs.github.io/install.ps1))) -WithGplPlugins` (upgrades `bin\` + `plugins.manifest` from the SHA-256-verified `full-gpl` bundle; pure-MIT `plyfs.exe` enforces compile-time license policy and refuses copyleft DLLs copied manually into a pure-MIT install).
   2. `plyfs-plugins-gpl-windows-x64-0.4.0.zip` is provided as a standalone plugin reference & license archive for custom Full builds.
   3. Install external drivers if required (`WinFsp v2.0+` or `Dokany 2.x`) and keep `licenses\` notices intact.
 
 ## Vote on the Wave-2 Roadmap
 
 With **CowGit + WinFsp FSMonitor v2 + `.plyenv` DwarFS snapshots** and **live RW NTFS/Ext4 plugins** shipped in `v0.4.0`, share feedback and vote on Wave-2 priorities in GitHub Discussions!
+
+## Complete Corresponding Source (GPLv3 §6 / GPLv2 §3)
+
+Every Full-GPL release published in [`ply-labs/plyfs-plugins-gpl` Releases](https://github.com/ply-labs/plyfs-plugins-gpl/releases) ships a matching `plyfs-full-gpl-<version>-corresponding-source.tar.gz` archive (plus `.sha256`) containing the exact pinned source trees and build scripts for `plyfs-plugins-gpl`, `dwarfs`, `ntfs-3g` (with patches), and `e2fsprogs`.

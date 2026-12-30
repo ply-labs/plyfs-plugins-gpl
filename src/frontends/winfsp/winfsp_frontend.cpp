@@ -381,4 +381,13 @@ static bool winfsp_available() {
 extern "C" __declspec(dllexport) void vfsbridge_plugin_init() {
     vfsbridge_register(FrontendType::WinFsp, create_winfsp_frontend,
                        winfsp_available);
+    vfsbridge_register_frontend_descriptor(
+        FrontendType::WinFsp,
+        FrontendDescriptor{
+            FRONTEND_CAP_WRITABLE_OVERLAY |
+                FRONTEND_CAP_SINGLE_LAYER_WRITABLE |
+                FRONTEND_CAP_REQUIRES_MISSING_DIR |
+                FRONTEND_CAP_DRIVE_LETTER |
+                FRONTEND_CAP_ZERO_DISK_WRITE,
+            100});
 }
