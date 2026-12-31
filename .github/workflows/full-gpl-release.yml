@@ -4,6 +4,10 @@ on:
   push:
     tags:
       - 'v*'
+  schedule:
+    # Zero-PAT self-healing sync: check every 6 hours for any new ply-labs/plyfs release
+    # missing from ply-labs/plyfs-plugins-gpl and auto-build/publish Full-GPL + CCS.
+    - cron: '17 */6 * * *'
   workflow_dispatch:
     inputs:
       version:
@@ -21,43 +25,93 @@ on:
         default: false
         type: boolean
       publish_release:
-        description: 'Publish GitHub Release on workflow_dispatch (auto-enabled when dispatched by plyfs tag)'
+        description: 'Publish GitHub Release on workflow_dispatch'
         required: false
         default: false
         type: boolean
 
+concurrency:
+  group: full-gpl-release-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
+  resolve:
+    runs-on: ubuntu-latest
+    outputs:
+      should_build: ${{ steps.plan.outputs.should_build }}
+      version: ${{ steps.plan.outputs.version }}
+      core_ref: ${{ steps.plan.outputs.core_ref }}
+      publish_release: ${{ steps.plan.outputs.publish_release }}
+    steps:
+      - id: plan
+        name: Resolve release tag and check ply-labs/plyfs sync state
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ "${GITHUB_EVENT_NAME}" == "push" && "${GITHUB_REF}" == refs/tags/v* ]]; then
+            VER="${GITHUB_REF#refs/tags/v}"
+            echo "should_build=true" >> "$GITHUB_OUTPUT"
+            echo "version=${VER}" >> "$GITHUB_OUTPUT"
+            echo "core_ref=v${VER}" >> "$GITHUB_OUTPUT"
+            echo "publish_release=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          if [[ "${GITHUB_EVENT_NAME}" == "workflow_dispatch" ]]; then
+            VER="${{ inputs.version }}"
+            CORE_REF="${{ inputs.plyfs_ref }}"
+            if [[ -z "${CORE_REF}" ]]; then CORE_REF="main"; fi
+            echo "should_build=true" >> "$GITHUB_OUTPUT"
+            echo "version=${VER}" >> "$GITHUB_OUTPUT"
+            echo "core_ref=${CORE_REF}" >> "$GITHUB_OUTPUT"
+            echo "publish_release=${{ inputs.publish_release }}" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          # Schedule mode: zero-PAT reverse sync against public ply-labs/plyfs releases.
+          LATEST_TAG="$(gh api 'repos/ply-labs/plyfs/releases?per_page=5' \
+            --jq '[.[] | select(.draft == false and (.tag_name | startswith("v")))][0].tag_name // ""')"
+
+          if [[ -z "${LATEST_TAG}" ]]; then
+            echo "No non-draft v* release found on ply-labs/plyfs; skipping."
+            echo "should_build=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          if gh release view "${LATEST_TAG}" --repo "${GITHUB_REPOSITORY}" >/dev/null 2>&1; then
+            echo "Already synced: ${LATEST_TAG} already exists in ${GITHUB_REPOSITORY}."
+            echo "should_build=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          VER="${LATEST_TAG#v}"
+          echo "Detected unsynced ply-labs/plyfs release ${LATEST_TAG}; triggering Full-GPL + CCS build."
+          echo "should_build=true" >> "$GITHUB_OUTPUT"
+          echo "version=${VER}" >> "$GITHUB_OUTPUT"
+          echo "core_ref=${LATEST_TAG}" >> "$GITHUB_OUTPUT"
+          echo "publish_release=true" >> "$GITHUB_OUTPUT"
+
   windows-full-gpl:
+    needs: [resolve]
+    if: needs.resolve.outputs.should_build == 'true'
     runs-on: windows-2025
     timeout-minutes: 90
-    outputs:
-      version: ${{ steps.meta.outputs.version }}
     steps:
-      - id: meta
-        shell: pwsh
-        run: |
-          if ($env:GITHUB_REF -match '^refs/tags/v(.+)$') {
-            $ver = $matches[1]
-            $coreRef = "v$ver"
-          } else {
-            $ver = '${{ inputs.version }}'
-            $coreRef = if (-not [string]::IsNullOrWhiteSpace('${{ inputs.plyfs_ref }}')) { '${{ inputs.plyfs_ref }}' } else { 'main' }
-          }
-          "version=$ver" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
-          "core_ref=$coreRef" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
       - uses: actions/checkout@v4
         with:
           path: plyfs-plugins-gpl
       - uses: actions/checkout@v4
         with:
           repository: ply-labs/plyfs
-          ref: ${{ steps.meta.outputs.core_ref }}
+          ref: ${{ needs.resolve.outputs.core_ref }}
           path: plyfs
       - id: resolve-backends
         name: Resolve plyfs-backends ref (tag fallback to main)
         shell: bash
         run: |
-          CORE_REF="${{ steps.meta.outputs.core_ref }}"
+          CORE_REF="${{ needs.resolve.outputs.core_ref }}"
           if [[ "$CORE_REF" == v* ]] && git ls-remote --exit-code --tags https://github.com/ply-labs/plyfs-backends.git "refs/tags/${CORE_REF}" >/dev/null 2>&1; then
             echo "ref=${CORE_REF}" >> "$GITHUB_OUTPUT"
           else
@@ -152,7 +206,7 @@ jobs:
           READER_DLL="$(cygpath -m "$(pwd)/reader-work/reader-build/dwarfs.dll")"
           test -f "$READER_DLL"
           (cd plyfs-plugins-gpl && python3 scripts/fetch_third_party_full.py && python3 scripts/fetch_third_party_full.py --check)
-          cmake -S plyfs -B bld-full -G Ninja -DCMAKE_BUILD_TYPE=Release -DPLYFS_BUILD_RUNTIME=ON -DUNIONFS_PACKAGE_MODE=full "-DPLYFS_VERSION_OVERRIDE=${{ steps.meta.outputs.version }}" "-DUNIONFS_DWARFS_SECTION_READER_DLL=$READER_DLL" "-DPLYFS_UPDATE_RELEASE_PUBKEY_HEX=${{ vars.PLYFS_UPDATE_RELEASE_PUBKEY_HEX }}" "-DPLYFS_UPDATE_BACKUP_PUBKEY_HEX=${{ vars.PLYFS_UPDATE_BACKUP_PUBKEY_HEX }}" -DCMAKE_EXE_LINKER_FLAGS="-fuse-ld=lld" -DCMAKE_SHARED_LINKER_FLAGS="-fuse-ld=lld"
+          cmake -S plyfs -B bld-full -G Ninja -DCMAKE_BUILD_TYPE=Release -DPLYFS_BUILD_RUNTIME=ON -DUNIONFS_PACKAGE_MODE=full "-DPLYFS_VERSION_OVERRIDE=${{ needs.resolve.outputs.version }}" "-DUNIONFS_DWARFS_SECTION_READER_DLL=$READER_DLL" "-DPLYFS_UPDATE_RELEASE_PUBKEY_HEX=${{ vars.PLYFS_UPDATE_RELEASE_PUBKEY_HEX }}" "-DPLYFS_UPDATE_BACKUP_PUBKEY_HEX=${{ vars.PLYFS_UPDATE_BACKUP_PUBKEY_HEX }}" -DCMAKE_EXE_LINKER_FLAGS="-fuse-ld=lld" -DCMAKE_SHARED_LINKER_FLAGS="-fuse-ld=lld"
           cmake --build bld-full --target vfsbridge unionfs_shared fastfs-block-container fastfs-service fastfs-manager fastfs-mount plyfs plyfs-rescue plyfs-env plyfs-svc plyfs-sshfs cowgit git-cow fastfs-control-sdk plyfs-sdk fastfs-shell-command fastfs-shell-open fastfs-shell-register unionfs-plugin-manifest projfs-frontend winfsp-frontend dokany-frontend archive-backend squashfs-backend git-backend sftp-backend fat-backend ext2-backend exfat-backend iso-backend erofs-backend udf-backend asar-backend f2fs-backend wim-backend apfs-backend btrfs-backend xfs-backend dwarfs-backend ntfs-backend fuse2fs-backend -j 4 || cmake --build bld-full --target vfsbridge unionfs_shared fastfs-block-container fastfs-service fastfs-manager fastfs-mount plyfs plyfs-rescue plyfs-env plyfs-svc plyfs-sshfs cowgit git-cow fastfs-control-sdk plyfs-sdk fastfs-shell-command fastfs-shell-open fastfs-shell-register unionfs-plugin-manifest projfs-frontend winfsp-frontend dokany-frontend archive-backend squashfs-backend git-backend sftp-backend fat-backend ext2-backend exfat-backend iso-backend erofs-backend udf-backend asar-backend f2fs-backend wim-backend apfs-backend btrfs-backend xfs-backend dwarfs-backend ntfs-backend fuse2fs-backend -j 1
           cmake --install bld-full --prefix stage-full
       - name: Package & verify Full-GPL zip/tar.xz + GPL CCS source archive
@@ -161,7 +215,7 @@ jobs:
           WINDOWS_SIGN_PFX_BASE64: ${{ secrets.WINDOWS_SIGN_PFX_BASE64 }}
           WINDOWS_SIGN_PFX_PASSWORD: ${{ secrets.WINDOWS_SIGN_PFX_PASSWORD }}
         run: |
-          $ver = '${{ steps.meta.outputs.version }}'
+          $ver = '${{ needs.resolve.outputs.version }}'
           $readerDll = (Resolve-Path 'reader-work/reader-build/dwarfs.dll').Path
           pwsh -ExecutionPolicy Bypass -File plyfs/tools/release/sign-windows-binaries.ps1 -Paths stage-full/bin
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -180,8 +234,8 @@ jobs:
             dist/*.7z*
 
   publish:
-    needs: [windows-full-gpl]
-    if: startsWith(github.ref, 'refs/tags/v') || inputs.publish_release == true
+    needs: [resolve, windows-full-gpl]
+    if: needs.resolve.outputs.should_build == 'true' && needs.resolve.outputs.publish_release == 'true'
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -192,8 +246,8 @@ jobs:
           path: release-assets
       - uses: softprops/action-gh-release@v2
         with:
-          tag_name: v${{ needs.windows-full-gpl.outputs.version }}
-          prerelease: ${{ contains(needs.windows-full-gpl.outputs.version, '-') }}
+          tag_name: v${{ needs.resolve.outputs.version }}
+          prerelease: ${{ contains(needs.resolve.outputs.version, '-') }}
           generate_release_notes: true
           files: |
             release-assets/*.zip
