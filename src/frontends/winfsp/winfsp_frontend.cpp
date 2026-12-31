@@ -381,6 +381,7 @@ static bool winfsp_available() {
 extern "C" __declspec(dllexport) void vfsbridge_plugin_init() {
     vfsbridge_register(FrontendType::WinFsp, create_winfsp_frontend,
                        winfsp_available);
+#if defined(PLYFS_HAS_FRONTEND_DESCRIPTOR)
     vfsbridge_register_frontend_descriptor(
         FrontendType::WinFsp,
         FrontendDescriptor{
@@ -390,4 +391,5 @@ extern "C" __declspec(dllexport) void vfsbridge_plugin_init() {
                 FRONTEND_CAP_DRIVE_LETTER |
                 FRONTEND_CAP_ZERO_DISK_WRITE,
             100});
+#endif
 }
