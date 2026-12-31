@@ -190,7 +190,15 @@ jobs:
       - uses: msys2/setup-msys2@v2
         with:
           msystem: MINGW64
-          install: mingw-w64-x86_64-gcc mingw-w64-x86_64-lld mingw-w64-x86_64-cmake mingw-w64-x86_64-ninja mingw-w64-x86_64-python mingw-w64-x86_64-libwinpthread mingw-w64-x86_64-zlib mingw-w64-x86_64-bzip2 mingw-w64-x86_64-xz mingw-w64-x86_64-lz4 mingw-w64-x86_64-zstd mingw-w64-x86_64-libssh2
+          install: mingw-w64-x86_64-gcc mingw-w64-x86_64-lld mingw-w64-x86_64-cmake mingw-w64-x86_64-ninja mingw-w64-x86_64-ccache mingw-w64-x86_64-python mingw-w64-x86_64-libwinpthread mingw-w64-x86_64-zlib mingw-w64-x86_64-bzip2 mingw-w64-x86_64-xz mingw-w64-x86_64-lz4 mingw-w64-x86_64-zstd mingw-w64-x86_64-libssh2
+      - name: Restore Windows MinGW64 ccache
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/ccache-mingw64-full-gpl
+          key: mingw64-ccache-full-gpl-${{ hashFiles('plyfs/CMakeLists*.txt', 'plyfs/cmake/**/*.cmake', 'plyfs-plugins-gpl/CMakeLists*.txt') }}-${{ github.sha }}
+          restore-keys: |
+            mingw64-ccache-full-gpl-${{ hashFiles('plyfs/CMakeLists*.txt', 'plyfs/cmake/**/*.cmake', 'plyfs-plugins-gpl/CMakeLists*.txt') }}-
+            mingw64-ccache-full-gpl-
       - name: Install WinFsp SDK
         shell: pwsh
         run: |
@@ -203,11 +211,17 @@ jobs:
         run: |
           set -euo pipefail
           export PATH="/c/Program Files/Git/cmd:$PATH"
+          export CCACHE_DIR="$(cygpath -u "$RUNNER_TEMP/ccache-mingw64-full-gpl")"
+          export CCACHE_MAXSIZE="512M"
+          export CCACHE_SLOPPINESS="pch_defines,time_macros"
+          mkdir -p "$CCACHE_DIR"
+          ccache -z || true
           READER_DLL="$(cygpath -m "$(pwd)/reader-work/reader-build/dwarfs.dll")"
           test -f "$READER_DLL"
           (cd plyfs-plugins-gpl && python3 scripts/fetch_third_party_full.py && python3 scripts/fetch_third_party_full.py --check)
-          cmake -S plyfs -B bld-full -G Ninja -DCMAKE_BUILD_TYPE=Release -DPLYFS_BUILD_RUNTIME=ON -DUNIONFS_PACKAGE_MODE=full "-DPLYFS_VERSION_OVERRIDE=${{ needs.resolve.outputs.version }}" "-DUNIONFS_DWARFS_SECTION_READER_DLL=$READER_DLL" "-DPLYFS_UPDATE_RELEASE_PUBKEY_HEX=${{ vars.PLYFS_UPDATE_RELEASE_PUBKEY_HEX }}" "-DPLYFS_UPDATE_BACKUP_PUBKEY_HEX=${{ vars.PLYFS_UPDATE_BACKUP_PUBKEY_HEX }}" -DCMAKE_EXE_LINKER_FLAGS="-fuse-ld=lld" -DCMAKE_SHARED_LINKER_FLAGS="-fuse-ld=lld"
+          cmake -S plyfs -B bld-full -G Ninja -DCMAKE_BUILD_TYPE=Release -DPLYFS_BUILD_RUNTIME=ON -DUNIONFS_PACKAGE_MODE=full "-DPLYFS_VERSION_OVERRIDE=${{ needs.resolve.outputs.version }}" -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache "-DUNIONFS_DWARFS_SECTION_READER_DLL=$READER_DLL" "-DPLYFS_UPDATE_RELEASE_PUBKEY_HEX=${{ vars.PLYFS_UPDATE_RELEASE_PUBKEY_HEX }}" "-DPLYFS_UPDATE_BACKUP_PUBKEY_HEX=${{ vars.PLYFS_UPDATE_BACKUP_PUBKEY_HEX }}" -DCMAKE_EXE_LINKER_FLAGS="-fuse-ld=lld" -DCMAKE_SHARED_LINKER_FLAGS="-fuse-ld=lld"
           cmake --build bld-full --target vfsbridge unionfs_shared fastfs-block-container fastfs-service fastfs-manager fastfs-mount plyfs plyfs-rescue plyfs-env plyfs-svc plyfs-sshfs cowgit git-cow fastfs-control-sdk plyfs-sdk fastfs-shell-command fastfs-shell-open fastfs-shell-register unionfs-plugin-manifest projfs-frontend winfsp-frontend dokany-frontend archive-backend squashfs-backend git-backend sftp-backend fat-backend ext2-backend exfat-backend iso-backend erofs-backend udf-backend asar-backend f2fs-backend wim-backend apfs-backend btrfs-backend xfs-backend dwarfs-backend ntfs-backend fuse2fs-backend -j 4 || cmake --build bld-full --target vfsbridge unionfs_shared fastfs-block-container fastfs-service fastfs-manager fastfs-mount plyfs plyfs-rescue plyfs-env plyfs-svc plyfs-sshfs cowgit git-cow fastfs-control-sdk plyfs-sdk fastfs-shell-command fastfs-shell-open fastfs-shell-register unionfs-plugin-manifest projfs-frontend winfsp-frontend dokany-frontend archive-backend squashfs-backend git-backend sftp-backend fat-backend ext2-backend exfat-backend iso-backend erofs-backend udf-backend asar-backend f2fs-backend wim-backend apfs-backend btrfs-backend xfs-backend dwarfs-backend ntfs-backend fuse2fs-backend -j 1
+          ccache -s || true
           cmake --install bld-full --prefix stage-full
       - name: Package & verify Full-GPL zip/tar.xz + GPL CCS source archive
         shell: pwsh
