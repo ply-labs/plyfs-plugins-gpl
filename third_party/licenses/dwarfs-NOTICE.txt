@@ -17,7 +17,7 @@ Engineering fact notice (does not constitute legal advice):
   - Upstream DwarFS: https://github.com/mhx/dwarfs (`v0.15.6`, commit `a566e54d37c323d725fa16574f74218eccf7fa4d`)
   - PlyFS C ABI wrapper & build scripts: `src/dwarfs/wrap_dwarfs.{h,cpp}`,
     `src/dwarfs/CMakeLists.txt`, `src/dwarfs/build_release_reader.ps1` in
-    https://github.com/plyfs/plyfs-plugins-gpl
+    https://github.com/ply-labs/plyfs-plugins-gpl
   - Static third-party dependencies linked into `dwarfs.dll` are governed by
     upstream `mhx/dwarfs` `vcpkg.json` (e.g., Boost, Folly, fmt, xxHash,
     OpenSSL/bcrypt, brotli, lz4, xz, zstd).

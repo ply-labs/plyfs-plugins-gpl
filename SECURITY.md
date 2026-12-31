@@ -31,5 +31,5 @@ Current Windows release binaries and installers are built publicly via GitHub Ac
 - **Team roles**:
   - **Committers and reviewers**: [PlyFS Owners / Members](https://github.com/orgs/plyfs/people) (`@nieyuanhong`)
   - **Approvers**: [PlyFS Owners](https://github.com/orgs/plyfs/people?query=role%3Aowner) (`@nieyuanhong`)
-- **Future signing scope**: Only pure-MIT builds produced automatically from tagged commits in [`plyfs/plyfs`](https://github.com/plyfs/plyfs) via `.github/workflows/release.yml` with explicit approver confirmation will be eligible. Optional copyleft plugins (`plyfs-plugins-gpl`) and upstream third-party binaries are excluded.
+- **Future signing scope**: Only pure-MIT builds produced automatically from tagged commits in [`ply-labs/plyfs`](https://github.com/ply-labs/plyfs) via `.github/workflows/release.yml` with explicit approver confirmation will be eligible. Optional copyleft plugins (`plyfs-plugins-gpl`) and upstream third-party binaries are excluded.
 - **Privacy policy**: This program will not transfer any information to other networked systems unless specifically requested by the user or the person installing or operating it (for example, explicit `http(s)://` remote image URLs passed to `plyfs`, or opting into `download-gpl-plugins.ps1` / `install-driver-prereq.ps1` during installation).
