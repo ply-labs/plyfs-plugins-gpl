@@ -20,11 +20,18 @@ on:
         required: false
         default: false
         type: boolean
+      publish_release:
+        description: 'Publish GitHub Release on workflow_dispatch (auto-enabled when dispatched by plyfs tag)'
+        required: false
+        default: false
+        type: boolean
 
 jobs:
   windows-full-gpl:
     runs-on: windows-2025
     timeout-minutes: 90
+    outputs:
+      version: ${{ steps.meta.outputs.version }}
     steps:
       - id: meta
         shell: pwsh
@@ -46,10 +53,20 @@ jobs:
           repository: ply-labs/plyfs
           ref: ${{ steps.meta.outputs.core_ref }}
           path: plyfs
+      - id: resolve-backends
+        name: Resolve plyfs-backends ref (tag fallback to main)
+        shell: bash
+        run: |
+          CORE_REF="${{ steps.meta.outputs.core_ref }}"
+          if [[ "$CORE_REF" == v* ]] && git ls-remote --exit-code --tags https://github.com/ply-labs/plyfs-backends.git "refs/tags/${CORE_REF}" >/dev/null 2>&1; then
+            echo "ref=${CORE_REF}" >> "$GITHUB_OUTPUT"
+          else
+            echo "ref=main" >> "$GITHUB_OUTPUT"
+          fi
       - uses: actions/checkout@v4
         with:
           repository: ply-labs/plyfs-backends
-          ref: ${{ steps.meta.outputs.core_ref }}
+          ref: ${{ steps.resolve-backends.outputs.ref }}
           path: plyfs-backends
       - id: reader-plan
         name: Resolve DwarFS reader strategy (prebuilt asset vs source build)
@@ -135,7 +152,7 @@ jobs:
           READER_DLL="$(cygpath -m "$(pwd)/reader-work/reader-build/dwarfs.dll")"
           test -f "$READER_DLL"
           (cd plyfs-plugins-gpl && python3 scripts/fetch_third_party_full.py && python3 scripts/fetch_third_party_full.py --check)
-          cmake -S plyfs -B bld-full -G Ninja -DCMAKE_BUILD_TYPE=Release -DPLYFS_BUILD_RUNTIME=ON -DUNIONFS_PACKAGE_MODE=full "-DUNIONFS_DWARFS_SECTION_READER_DLL=$READER_DLL" "-DPLYFS_UPDATE_RELEASE_PUBKEY_HEX=${{ vars.PLYFS_UPDATE_RELEASE_PUBKEY_HEX }}" "-DPLYFS_UPDATE_BACKUP_PUBKEY_HEX=${{ vars.PLYFS_UPDATE_BACKUP_PUBKEY_HEX }}" -DCMAKE_EXE_LINKER_FLAGS="-fuse-ld=lld" -DCMAKE_SHARED_LINKER_FLAGS="-fuse-ld=lld"
+          cmake -S plyfs -B bld-full -G Ninja -DCMAKE_BUILD_TYPE=Release -DPLYFS_BUILD_RUNTIME=ON -DUNIONFS_PACKAGE_MODE=full "-DPLYFS_VERSION_OVERRIDE=${{ steps.meta.outputs.version }}" "-DUNIONFS_DWARFS_SECTION_READER_DLL=$READER_DLL" "-DPLYFS_UPDATE_RELEASE_PUBKEY_HEX=${{ vars.PLYFS_UPDATE_RELEASE_PUBKEY_HEX }}" "-DPLYFS_UPDATE_BACKUP_PUBKEY_HEX=${{ vars.PLYFS_UPDATE_BACKUP_PUBKEY_HEX }}" -DCMAKE_EXE_LINKER_FLAGS="-fuse-ld=lld" -DCMAKE_SHARED_LINKER_FLAGS="-fuse-ld=lld"
           cmake --build bld-full --target vfsbridge unionfs_shared fastfs-block-container fastfs-service fastfs-manager fastfs-mount plyfs plyfs-rescue plyfs-env plyfs-svc plyfs-sshfs cowgit git-cow fastfs-control-sdk plyfs-sdk fastfs-shell-command fastfs-shell-open fastfs-shell-register unionfs-plugin-manifest projfs-frontend winfsp-frontend dokany-frontend archive-backend squashfs-backend git-backend sftp-backend fat-backend ext2-backend exfat-backend iso-backend erofs-backend udf-backend asar-backend f2fs-backend wim-backend apfs-backend btrfs-backend xfs-backend dwarfs-backend ntfs-backend fuse2fs-backend -j 4 || cmake --build bld-full --target vfsbridge unionfs_shared fastfs-block-container fastfs-service fastfs-manager fastfs-mount plyfs plyfs-rescue plyfs-env plyfs-svc plyfs-sshfs cowgit git-cow fastfs-control-sdk plyfs-sdk fastfs-shell-command fastfs-shell-open fastfs-shell-register unionfs-plugin-manifest projfs-frontend winfsp-frontend dokany-frontend archive-backend squashfs-backend git-backend sftp-backend fat-backend ext2-backend exfat-backend iso-backend erofs-backend udf-backend asar-backend f2fs-backend wim-backend apfs-backend btrfs-backend xfs-backend dwarfs-backend ntfs-backend fuse2fs-backend -j 1
           cmake --install bld-full --prefix stage-full
       - name: Package & verify Full-GPL zip/tar.xz + GPL CCS source archive
@@ -164,7 +181,7 @@ jobs:
 
   publish:
     needs: [windows-full-gpl]
-    if: startsWith(github.ref, 'refs/tags/v')
+    if: startsWith(github.ref, 'refs/tags/v') || inputs.publish_release == true
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -175,6 +192,8 @@ jobs:
           path: release-assets
       - uses: softprops/action-gh-release@v2
         with:
+          tag_name: v${{ needs.windows-full-gpl.outputs.version }}
+          prerelease: ${{ contains(needs.windows-full-gpl.outputs.version, '-') }}
           generate_release_notes: true
           files: |
             release-assets/*.zip
