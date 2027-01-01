@@ -852,8 +852,53 @@ static void fill_allow_all_sd(PSECURITY_DESCRIPTOR security_descriptor,
         memcpy(security_descriptor, kCachedSd.bytes, kCachedSd.size);
 }
 
-static void stat_to_file_info(const FileStat &st, FSP_FSCTL_FILE_INFO *info) {
-    info->FileAttributes   = st.attributes;
+#ifndef FILE_ATTRIBUTE_OFFLINE
+#define FILE_ATTRIBUTE_OFFLINE 0x00001000u
+#endif
+#ifndef FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS
+#define FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS 0x00400000u
+#endif
+
+static bool winfsp_is_remote_cold_source_w(const std::wstring &p) {
+    auto starts_ci = [&](const wchar_t *pfx, size_t n) {
+        return p.size() >= n && _wcsnicmp(p.c_str(), pfx, n) == 0;
+    };
+    return starts_ci(L"http://", 7) || starts_ci(L"https://", 8) ||
+           starts_ci(L"s3://", 5) || starts_ci(L"sftp://", 7) ||
+           starts_ci(L"dav://", 6) || starts_ci(L"davs://", 7) ||
+           starts_ci(L"webdav://", 9) || starts_ci(L"webdavs://", 10) ||
+           starts_ci(L"ftp://", 6) || starts_ci(L"ftps://", 7) ||
+           starts_ci(L"rclone://", 9) || starts_ci(L"torrent://", 10) ||
+           starts_ci(L"magnet:", 7);
+}
+
+static bool winfsp_is_remote_junk_probe_w(const std::wstring &rel) {
+    if (rel.empty()) return false;
+    const size_t pos = rel.find_last_of(L"\\/");
+    const wchar_t *base = (pos == std::wstring::npos) ? rel.c_str() : (rel.c_str() + pos + 1);
+    if (!base[0]) return false;
+    if (base[0] == L'.' && base[1] == L'_' && base[2] != L'\0') return true;
+    static const wchar_t *const kJunk[] = {
+        L"desktop.ini", L"autorun.inf", L"thumbs.db", L"ehthumbs.db",
+        L"ehthumbs_vista.db", L"folder.jpg", L"albumartsmall.jpg", L"iconcache.db",
+        L".ds_store", L".metadata_never_index", L".spotlight-v100",
+        L".fseventsd", L".trashes", L".temporaryitems", L".directory", L".nomedia"
+    };
+    for (const wchar_t *j : kJunk) {
+        if (_wcsicmp(base, j) == 0) return true;
+    }
+    return false;
+}
+
+static UINT32 winfsp_apply_remote_cold_attrs(UINT32 attrs, bool is_dir, bool remote_cold) {
+    if (!remote_cold || is_dir) return attrs;
+    return (attrs & ~FILE_ATTRIBUTE_NORMAL) |
+           FILE_ATTRIBUTE_OFFLINE |
+           FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS;
+}
+
+static void stat_to_file_info(const FileStat &st, FSP_FSCTL_FILE_INFO *info, bool remote_cold = false) {
+    info->FileAttributes   = winfsp_apply_remote_cold_attrs(st.attributes, st.is_directory, remote_cold);
     info->ReparseTag       = 0;
     info->FileSize         = st.file_size;
     info->AllocationSize   = (st.file_size + OVERLAYFS_ALLOCATION_UNIT - 1)
@@ -1026,6 +1071,11 @@ static NTSTATUS CbGetSecurityByName(FSP_FILE_SYSTEM *fs,
     auto *ctx = static_cast<OverlayFsContext *>(fs->UserContext);
     OverlayFs *ovl = ctx->overlay.get();
     std::wstring rel = relative_path(fs, file_name);
+    if (ctx->remote_cold && winfsp_is_remote_junk_probe_w(rel)) {
+        trace_directory_callback("security-return", rel, ENOENT,
+                                 static_cast<unsigned long>(STATUS_OBJECT_NAME_NOT_FOUND));
+        return STATUS_OBJECT_NAME_NOT_FOUND;
+    }
     if (ctx->upper_is_slab && !ctx->read_only &&
         !rel.empty() && rel.find(L'/') == std::wstring::npos && !is_reserved_overlay_leaf(rel)) {
         FileStat st{};
@@ -1078,7 +1128,8 @@ static NTSTATUS CbGetSecurityByName(FSP_FILE_SYSTEM *fs,
 
     // Return file attributes
     if (p_file_attributes)
-        *p_file_attributes = r.stat.attributes;
+        *p_file_attributes = winfsp_apply_remote_cold_attrs(
+            r.stat.attributes, r.stat.is_directory, ctx->remote_cold);
 
     // 返回缓存的宽松安全描述符（允许所有访问）。
     // 实际授权由 overlay 语义控制：写 lower 文件会触发 copy-up 到 upper，
@@ -1218,6 +1269,9 @@ static NTSTATUS CbOpen(FSP_FILE_SYSTEM *fs,
     auto *ctx = static_cast<OverlayFsContext *>(fs->UserContext);
     OverlayFs *ovl = ctx->overlay.get();
     std::wstring raw_rel = relative_path(fs, file_name);
+    if (ctx->remote_cold && winfsp_is_remote_junk_probe_w(raw_rel)) {
+        return STATUS_OBJECT_NAME_NOT_FOUND;
+    }
 
     // Determine if write access is requested
     const bool for_write = (granted_access & (FILE_WRITE_DATA | FILE_APPEND_DATA | GENERIC_WRITE)) != 0;
@@ -2280,7 +2334,8 @@ static NTSTATUS CbReadDirectory(FSP_FILE_SYSTEM *fs,
         FSP_FSCTL_DIR_INFO *di = (FSP_FSCTL_DIR_INFO *)entry_buffer;
         memset(di, 0, entry_size);
         di->Size = (UINT16)entry_size;
-        di->FileInfo.FileAttributes = e.attributes;
+        di->FileInfo.FileAttributes = winfsp_apply_remote_cold_attrs(
+            e.attributes, (e.attributes & FILE_ATTRIBUTE_DIRECTORY) != 0, ctx->remote_cold);
         di->FileInfo.FileSize       = e.file_size;
         di->FileInfo.AllocationSize = (e.file_size + OVERLAYFS_ALLOCATION_UNIT - 1)
                                       / OVERLAYFS_ALLOCATION_UNIT * OVERLAYFS_ALLOCATION_UNIT;
@@ -2820,6 +2875,13 @@ NTSTATUS OverlayFsCreateWithUpperBackend(
     }
     ctx->lower_ntfs_roots = std::move(lower_ntfs_roots);
     ctx->read_only = read_only;
+    ctx->remote_cold = false;
+    for (const auto &lp : lower_paths) {
+        if (winfsp_is_remote_cold_source_w(lp)) {
+            ctx->remote_cold = true;
+            break;
+        }
+    }
     bool any_non_ntfs_lower = false;
     for (const auto &lr : ctx->lower_ntfs_roots) {
         if (lr.empty()) {

@@ -60,6 +60,7 @@ struct OverlayFsContext {
     bool upper_is_slab = false;   // true 时 upper 为单文件日志型 SlabBackend（内置 O(1) 大小写保留与高速路径）
     bool query_upper_space = false; // 本地盘符路径可直接查询容量，不缓存卷根或剩余空间
     bool read_only = false;       // 只读零盘写入模式（内核 ReadOnlyVolume + 回调双重拒绝写操作）
+    bool remote_cold = false;     // 远端冷数据挂载（标记 OFFLINE|RECALL_ON_DATA_ACCESS 并拦截 Shell 垃圾探测）
     bool has_case_sensitive_backend = false; // 存在非 NTFS 后端时启用 CaseSensitiveSearch=0 大小写路径还原
     const bool dynamic_metadata;
 #ifdef FASTFS_WINFSP_CREATE_DIAGNOSTICS
