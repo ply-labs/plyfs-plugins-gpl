@@ -2323,6 +2323,8 @@ static NTSTATUS CbReadDirectory(FSP_FILE_SYSTEM *fs,
     // 缓冲区对齐及容量检查统一交给 WinFsp 的追加函数。
     alignas(8) UINT8 entry_buffer[sizeof(FSP_FSCTL_DIR_INFO)
                                  + FSP_FSCTL_TRANSACT_PATH_SIZEMAX];
+    auto *rd_ctx = (OverlayFsContext *)fs->UserContext;
+    const bool rd_remote_cold = (rd_ctx && rd_ctx->remote_cold);
     ULONG used = 0;
     while (fc->readdir_index < fc->readdir_cache.size()) {
         const DirEntry &e = fc->readdir_cache[fc->readdir_index];
@@ -2335,7 +2337,7 @@ static NTSTATUS CbReadDirectory(FSP_FILE_SYSTEM *fs,
         memset(di, 0, entry_size);
         di->Size = (UINT16)entry_size;
         di->FileInfo.FileAttributes = winfsp_apply_remote_cold_attrs(
-            e.attributes, (e.attributes & FILE_ATTRIBUTE_DIRECTORY) != 0, ctx->remote_cold);
+            e.attributes, (e.attributes & FILE_ATTRIBUTE_DIRECTORY) != 0, rd_remote_cold);
         di->FileInfo.FileSize       = e.file_size;
         di->FileInfo.AllocationSize = (e.file_size + OVERLAYFS_ALLOCATION_UNIT - 1)
                                       / OVERLAYFS_ALLOCATION_UNIT * OVERLAYFS_ALLOCATION_UNIT;
