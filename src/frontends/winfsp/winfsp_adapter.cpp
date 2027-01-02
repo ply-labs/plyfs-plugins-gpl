@@ -869,7 +869,8 @@ static bool winfsp_is_remote_cold_source_w(const std::wstring &p) {
            starts_ci(L"webdav://", 9) || starts_ci(L"webdavs://", 10) ||
            starts_ci(L"ftp://", 6) || starts_ci(L"ftps://", 7) ||
            starts_ci(L"rclone://", 9) || starts_ci(L"torrent://", 10) ||
-           starts_ci(L"magnet:", 7);
+           starts_ci(L"magnet:", 7) ||
+           (p.size() > 8 && _wcsicmp(p.c_str() + (p.size() - 8), L".torrent") == 0);
 }
 
 static bool winfsp_is_remote_junk_probe_w(const std::wstring &rel) {
@@ -1129,7 +1130,7 @@ static NTSTATUS CbGetSecurityByName(FSP_FILE_SYSTEM *fs,
     // Return file attributes
     if (p_file_attributes)
         *p_file_attributes = winfsp_apply_remote_cold_attrs(
-            r.stat.attributes, r.stat.is_directory, ctx->remote_cold);
+            r.stat.attributes, r.stat.is_directory, ((OverlayFsContext *)fs->UserContext)->remote_cold);
 
     // 返回缓存的宽松安全描述符（允许所有访问）。
     // 实际授权由 overlay 语义控制：写 lower 文件会触发 copy-up 到 upper，
@@ -1214,7 +1215,7 @@ static NTSTATUS CbCreate(FSP_FILE_SYSTEM *fs,
             return STATUS_UNSUCCESSFUL;
         }
         *p_file_context = fc;
-        stat_to_file_info(st, file_info);
+        stat_to_file_info(st, file_info, ((OverlayFsContext *)fs->UserContext)->remote_cold);
         notify_view(fs, ViewChangeKind::Path, rel);
         notify_mutation(fs, ViewMutationKind::Changed, ViewMutationScope::Subtree, rel);
         return STATUS_SUCCESS;
@@ -1250,7 +1251,7 @@ static NTSTATUS CbCreate(FSP_FILE_SYSTEM *fs,
         }
         fc->is_directory = st.is_directory;
         *p_file_context = fc;
-        stat_to_file_info(st, file_info);
+        stat_to_file_info(st, file_info, ((OverlayFsContext *)fs->UserContext)->remote_cold);
     }
     notify_view(fs, ViewChangeKind::Path, rel);
     if (fc->is_directory) {
@@ -1298,7 +1299,7 @@ static NTSTATUS CbOpen(FSP_FILE_SYSTEM *fs,
             fc->layer = Layer::Upper;
             fc->is_directory = true;
             *p_file_context = fc;
-            stat_to_file_info(st, file_info);
+            stat_to_file_info(st, file_info, ((OverlayFsContext *)fs->UserContext)->remote_cold);
             return STATUS_SUCCESS;
         }
     }
@@ -1398,7 +1399,7 @@ static NTSTATUS CbOpen(FSP_FILE_SYSTEM *fs,
             fc->cached_stat = r.stat;
             fc->has_cached_stat = true;
         }
-        stat_to_file_info(r.stat, file_info);
+        stat_to_file_info(r.stat, file_info, ((OverlayFsContext *)fs->UserContext)->remote_cold);
         *p_file_context = fc;
         trace_directory_callback("open-directory", rel, 0, 0, create_options, granted_access);
         return STATUS_SUCCESS;
@@ -1432,7 +1433,7 @@ static NTSTATUS CbOpen(FSP_FILE_SYSTEM *fs,
             fc->handle_opened.store(false, std::memory_order_release);
             fc->layer = Layer::Upper;
             fc->is_directory = true;
-            stat_to_file_info(r.stat, file_info);
+            stat_to_file_info(r.stat, file_info, ((OverlayFsContext *)fs->UserContext)->remote_cold);
             *p_file_context = fc;
             return STATUS_SUCCESS;
         }
@@ -1447,7 +1448,7 @@ static NTSTATUS CbOpen(FSP_FILE_SYSTEM *fs,
                 fc->handle_opened.store(true, std::memory_order_release);
                 fc->layer = Layer::Upper;
                 fc->is_directory = true;
-                stat_to_file_info(r.stat, file_info);
+                stat_to_file_info(r.stat, file_info, ((OverlayFsContext *)fs->UserContext)->remote_cold);
                 *p_file_context = fc;
                 return STATUS_SUCCESS;
             }
@@ -1510,7 +1511,7 @@ static NTSTATUS CbOpen(FSP_FILE_SYSTEM *fs,
         fc->has_cached_stat = true;
         fc->handle_opened.store(h != nullptr, std::memory_order_release);
         *p_file_context = fc;
-        stat_to_file_info(r.stat, file_info);
+        stat_to_file_info(r.stat, file_info, ((OverlayFsContext *)fs->UserContext)->remote_cold);
         return STATUS_SUCCESS;
     }
 
@@ -1553,7 +1554,7 @@ static NTSTATUS CbOpen(FSP_FILE_SYSTEM *fs,
         fc->has_cached_stat = true;
         fc->is_directory = st.is_directory;
         *p_file_context = fc;
-        stat_to_file_info(st, file_info);
+        stat_to_file_info(st, file_info, ((OverlayFsContext *)fs->UserContext)->remote_cold);
     } else if (out_layer == Layer::Upper && upper_is_ntfs(fs) && h != nullptr &&
                fill_file_info_from_handle(static_cast<HANDLE>(h), file_info, &st)) {
         fc->is_directory = st.is_directory;
@@ -1567,7 +1568,7 @@ static NTSTATUS CbOpen(FSP_FILE_SYSTEM *fs,
         }
         fc->is_directory = st.is_directory;
         *p_file_context = fc;
-        stat_to_file_info(st, file_info);
+        stat_to_file_info(st, file_info, ((OverlayFsContext *)fs->UserContext)->remote_cold);
     }
     return STATUS_SUCCESS;
 }
@@ -1614,7 +1615,7 @@ static NTSTATUS CbOverwrite(FSP_FILE_SYSTEM *fs,
         }
         FileStat st{};
         if (ovl->upper_backend()->stat(fc->path, &st) == 0)
-            stat_to_file_info(st, file_info);
+            stat_to_file_info(st, file_info, ((OverlayFsContext *)fs->UserContext)->remote_cold);
         return STATUS_SUCCESS;
     }
 
@@ -1778,7 +1779,7 @@ static NTSTATUS CbWrite(FSP_FILE_SYSTEM *fs,
             if (constrained_io) {
                 if (offset >= st.file_size) {
                     *p_bytes_transferred = 0;
-                    stat_to_file_info(st, file_info);
+                    stat_to_file_info(st, file_info, ((OverlayFsContext *)fs->UserContext)->remote_cold);
                     return STATUS_SUCCESS;
                 }
                 if (offset + length > st.file_size)
@@ -1793,7 +1794,7 @@ static NTSTATUS CbWrite(FSP_FILE_SYSTEM *fs,
         fc->modified = true;
         notify_view(fs, ViewChangeKind::Path, fc->path);
         if (ovl->upper_backend()->stat(fc->path, &st) == 0)
-            stat_to_file_info(st, file_info);
+            stat_to_file_info(st, file_info, ((OverlayFsContext *)fs->UserContext)->remote_cold);
         return STATUS_SUCCESS;
     }
 
@@ -1882,7 +1883,7 @@ static NTSTATUS CbFlush(FSP_FILE_SYSTEM *fs,
         if (file_info) {
             FileStat st{};
             if (ovl->upper_backend()->stat(fc->path, &st) == 0)
-                stat_to_file_info(st, file_info);
+                stat_to_file_info(st, file_info, ((OverlayFsContext *)fs->UserContext)->remote_cold);
         }
         return STATUS_SUCCESS;
     }
@@ -1918,7 +1919,7 @@ static NTSTATUS CbGetFileInfo(FSP_FILE_SYSTEM *fs,
     // 不可变 Lower 句柄零锁快路径
     if (fc && fc->has_cached_stat && fc->layer == Layer::Lower &&
         !fc->modified && !fc->deleted) {
-        stat_to_file_info(fc->cached_stat, file_info);
+        stat_to_file_info(fc->cached_stat, file_info, ((OverlayFsContext *)fs->UserContext)->remote_cold);
         return STATUS_SUCCESS;
     }
 
@@ -1951,7 +1952,7 @@ static NTSTATUS CbGetFileInfo(FSP_FILE_SYSTEM *fs,
         if (!bk || bk->stat(fc->path, &st) != 0)
             return STATUS_INVALID_PARAMETER;
     }
-    stat_to_file_info(st, file_info);
+    stat_to_file_info(st, file_info, ((OverlayFsContext *)fs->UserContext)->remote_cold);
     return STATUS_SUCCESS;
 }
 
@@ -2017,7 +2018,7 @@ static NTSTATUS CbSetBasicInfo(FSP_FILE_SYSTEM *fs,
         OverlayFs *ovl = get_overlay(fs);
         FileStat st{};
         if (ovl->upper_backend()->stat(fc->path, &st) == 0)
-            stat_to_file_info(st, file_info);
+            stat_to_file_info(st, file_info, ((OverlayFsContext *)fs->UserContext)->remote_cold);
         return STATUS_SUCCESS;
     }
 
@@ -2086,7 +2087,7 @@ static NTSTATUS CbSetFileSize(FSP_FILE_SYSTEM *fs,
         }
         FileStat st{};
         if (ovl->upper_backend()->stat(fc->path, &st) == 0)
-            stat_to_file_info(st, file_info);
+            stat_to_file_info(st, file_info, ((OverlayFsContext *)fs->UserContext)->remote_cold);
         return STATUS_SUCCESS;
     }
 
@@ -2526,7 +2527,7 @@ static NTSTATUS CbGetDirInfoByName(FSP_FILE_SYSTEM *fs,
         return STATUS_NAME_TOO_LONG;
 
     memset(&dir_info->FileInfo, 0, sizeof(dir_info->FileInfo));
-    stat_to_file_info(r.stat, &dir_info->FileInfo);
+    stat_to_file_info(r.stat, &dir_info->FileInfo, ((OverlayFsContext *)fs->UserContext)->remote_cold);
     if (dir_info->FileInfo.IndexNumber == 0) {
         dir_info->FileInfo.IndexNumber =
             fnv1a_path_index(OverlayMetaCache::normalize_key(child_rel));
